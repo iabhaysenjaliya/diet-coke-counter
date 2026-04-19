@@ -9,7 +9,7 @@ var ctaHints=["no one's judging","caffeine is a food group","you've been strong 
 var ctaIdx=0;
 var ADJ=['JITTERY','UNHINGED','FERAL','DEVOUT','SLEEPLESS','RABID','DEVASTATED','SOGGY','CAFFEINE-ADJACENT','HOLY','SWEATY','CURSED','RELENTLESS','GHOSTLY','COMPROMISED','BOILING','TRANQUIL','LAMINATED','OPTIMISTIC','FUNCTIONAL','CERTIFIED','POSSESSED','FLUORESCENT','UNPAID','MISUNDERSTOOD'];
 var NOUN=['GOBLIN','INTERN','CRYPTID','MENACE','ORACLE','HOSTAGE','SCHOLAR','ARCHITECT','WITNESS','DEFENDANT','CORRESPONDENT','MIDDLE-MANAGER','SIDEKICK','CUSTODIAN','BYSTANDER','PROTAGONIST','ACCOMPLICE','SURVIVOR','CASUALTY','ENTHUSIAST','GRADUATE','RENEGADE','UNDERSTUDY','SAINT','SINNER'];
-var stats={today:0,week:0,month:0,allTime:0,firstCan:null,lastSip:null};
+var stats={today:0,week:0,month:0,allTime:0,firstCan:null,lastSip:null,lastDate:null};
 
 // ── AUDIO — Web Audio API, MP3→WAV fallback ──────────────
 var audioCtx=null,audioBuffer=null,audioReady=false;
@@ -79,7 +79,7 @@ document.addEventListener('DOMContentLoaded',function(){
    'muteBtn','muteIconOn','muteIconOff','scanlinesBtn','scanlines',
    'crtBand','crtWarmup','crtLabel','toast',
    'vignette','crackFlash','particleContainer','plusOne','canStage',
-   'canTooltip','undoPanel','undoBtn','undoTimer','onlineNowText','hofList'].forEach(function(id){
+   'canTooltip','undoPanel','undoBtn','undoTimer','onlineNowText','hofList','identityLabel'].forEach(function(id){
     el[id]=g(id);
   });
 
@@ -95,6 +95,7 @@ document.addEventListener('DOMContentLoaded',function(){
   initIdle();
   bindClick();
   bindKeys();
+  initWelcome();
 });
 
 // ── SUPABASE ───────────────────────────────────────────────
@@ -115,47 +116,21 @@ function pollCounters(){
     var s={},c=0;r.data.forEach(function(x){if(!s[x.user_id]){s[x.user_id]=1;c++;}});
     el.drinkersToday.textContent=c||'—';
   });
-  reconcile();
+  db.from(TABLE).select('*',{count:'exact',head:true}).then(function(r){if(r.count!==null)flipTo(el.globalCounter,r.count,6);});
+  db.from('active_users').select('count',{count:'exact',head:true}).then(function(r){if(r.count!==null&&el.onlineNowText)el.onlineNowText.textContent=r.count+' DRINKERS ONLINE RIGHT NOW';});
   el.lastUpdated.textContent=new Date().toTimeString().slice(0,8);
 }
-function pollOnline(){
-  if(!db)return;
-  var t=new Date();t.setMinutes(t.getMinutes()-5);
-  db.from(TABLE).select('user_id').gte('created_at',t.toISOString()).then(function(r){
-    if(!r.data)return;
-    var s={},c=0;r.data.forEach(function(x){if(!s[x.user_id]){s[x.user_id]=1;c++;}});
-    el.onlineNowText.textContent=(c||'—')+' DRINKERS ONLINE RIGHT NOW';
-  });
-}
-function reconcile(){
-  if(!db||!userId)return;
-  db.from(TABLE).select('id,created_at').eq('user_id',userId).order('created_at',{ascending:true}).then(function(r){
-    if(!r.data||!r.data.length)return;
-    var rows=r.data,t=todayISO(),w=weekISO(),m=monthISO();
-    var td=0,wk=0,mo=0;
-    rows.forEach(function(x){var ts=x.created_at;if(ts>=t)td++;if(ts>=w)wk++;if(ts>=m)mo++;});
-    stats.today=td;stats.week=wk;stats.month=mo;stats.allTime=rows.length;
-    stats.firstCan=rows[0].created_at.slice(0,10);
-    stats.lastSip=rows[rows.length-1].created_at;
-    saveStats();renderStats();
-  });
-}
 function logCan(cb){
-  if(!db){if(cb)cb(null);return;}
-  db.from(TABLE).insert({user_id:userId}).select().then(function(r){
-    if(cb)cb(r.data&&r.data[0]?r.data[0].id:null);
-  }).catch(function(){if(cb)cb(null);});
-}
-function delCan(id,cb){
-  if(!db||!id){if(cb)cb();return;}
-  db.from(TABLE).delete().eq('id',id).then(function(){if(cb)cb();}).catch(function(){if(cb)cb();});
+  if(!db||!userId){if(cb)cb(0);return;}
+  db.from(TABLE).insert([{user_id:userId}]).select().then(function(r){
+    if(r.data&&r.data.length&&cb)cb(r.data[0].id);
+  });
 }
 
 // ── USER IDENTITY ──────────────────────────────────────────
 function initUserId(){
   userId=localStorage.getItem('dc_uid')||'';
   if(!userId){userId=randId(16);localStorage.setItem('dc_uid',userId);}
-  // force-regenerate alias with new word banks v3
   var aliasVer=localStorage.getItem('dc_alias_ver');
   var alias='';
   if(aliasVer!=='3'){
@@ -170,6 +145,9 @@ function initUserId(){
     el.headerAlias.textContent=alias;
     el.headerAlias.style.cssText='font-family:var(--mono);font-size:20px;font-weight:700;color:var(--text);letter-spacing:.06em;white-space:nowrap;flex-shrink:0';
   }
+  if(el.identityLabel){
+    el.identityLabel.textContent='◆ LOGGED AS ' + alias;
+  }
   var txn=localStorage.getItem('dc_txn')||'';
   if(!txn){txn='#'+Math.random().toString(36).slice(2,6).toUpperCase()+'-'+Math.floor(Math.random()*9000+1000);localStorage.setItem('dc_txn',txn);}
   if(el.receiptTxn)el.receiptTxn.textContent=txn;
@@ -182,7 +160,6 @@ function initStats(){
   try{
     var s=JSON.parse(localStorage.getItem('dc_stats')||'{}');
     if(s&&typeof s==='object')stats=Object.assign(stats,s);
-    // migrate hof
     if(stats.hof){
       stats.hof = stats.hof.map(function(item){
         if(typeof item === 'string') item = {name:item, date:new Date().toISOString()};
@@ -206,7 +183,22 @@ function initStats(){
       saveStats();
     }
   }catch(e){}
-  evaluateMilestones(); // Retroactive checks
+  checkDateRollover();
+  evaluateMilestones(); 
+}
+
+function checkDateRollover() {
+  var today = new Date().toISOString().slice(0, 10);
+  if (stats.lastDate && stats.lastDate !== today) {
+    stats.today = 0;
+    stats.lastDate = today;
+    saveStats();
+    renderStats();
+    console.log('[COUNTER] new day detected, today reset to 0');
+  } else if (!stats.lastDate) {
+    stats.lastDate = today;
+    saveStats();
+  }
 }
 
 function evaluateMilestones(){
@@ -250,11 +242,14 @@ function renderStats(){
 function tickLastSip(){
   if(!el.lastSip)return;
   if(!stats.lastSip){el.lastSip.textContent='——';return;}
-  var d=Math.floor((Date.now()-new Date(stats.lastSip))/1000);
-  if(d<5) el.lastSip.textContent='just now';
-  else if(d<60) el.lastSip.textContent=d+'s ago';
-  else if(d<3600){var mm=Math.floor(d/60),ss=d%60;el.lastSip.textContent=mm+'m '+(ss<10?'0':'')+ss+'s ago';}
-  else{var hh=Math.floor(d/3600),rm=Math.floor((d%3600)/60);el.lastSip.textContent=hh+'h '+(rm<10?'0':'')+rm+'m ago';}
+  var now=new Date(),sip=new Date(stats.lastSip);
+  var diff=Math.floor((now-sip)/1000);
+  var s='';
+  if(diff<10) s='just now';
+  else if(diff<60) s=diff+'s ago';
+  else if(diff<3600) s=Math.floor(diff/60)+'m '+(diff%60)+'s ago';
+  else s=Math.floor(diff/3600)+'h '+Math.floor((diff%3600)/60)+'m ago';
+  el.lastSip.textContent=s;
 }
 
 // ── CLICK HANDLER ──────────────────────────────────────────
@@ -274,7 +269,6 @@ function doClick(){
   if(animating)return;
   animating=true;el.crackBtn.disabled=true;
 
-  // track combo
   var now=Date.now();
   comboClicks=comboClicks.filter(function(time){return now-time<8000;});
   comboClicks.push(now);
@@ -298,7 +292,6 @@ function doClick(){
       showMilestone(earnedCombo.n);
       triggerFlash();
       
-      // trigger particle burst based on combo
       var rect=el.canImg.getBoundingClientRect();
       var cx=rect.left+rect.width/2,cy=rect.top+rect.height*0.12;
       for(var w=0;w<earnedCombo.p;w++){
@@ -310,26 +303,21 @@ function doClick(){
     }
   }
 
-  // Phase 1 — sound + squish
   playCanSfx();
   el.canWrapper.classList.add('no-float','squish');
 
   setTimeout(function(){
     el.canWrapper.classList.remove('squish');
 
-    // Phase 2 — flipbook
     runFlipbook(0,function onF3(){
-      // shake + particles
       el.canWrapper.classList.remove('shake');void el.canWrapper.offsetWidth;
       el.canWrapper.classList.add('shake');
       spawnParticles();
     },function onF4(){
-      // crack flash
       triggerFlash();
       el.vignette.classList.add('active');
       setTimeout(function(){el.vignette.classList.remove('active');},600);
     },function onDone(){
-      // log + stats
       bumStats();
       var newMs = evaluateMilestones();
       renderStats();
@@ -345,7 +333,6 @@ function doClick(){
       flipTo(el.globalCounter,null,6);
       setTimeout(pollCounters,700);
       triggerPlusOne();
-      // Phase 6 — restore
       setTimeout(function(){
         el.canImg.src='images/can-1.png';
         el.canWrapper.classList.remove('no-float','shake');
@@ -363,12 +350,16 @@ function runFlipbook(f,onF3,onF4,onDone){
   setTimeout(function(){runFlipbook(f+1,onF3,onF4,onDone);},65);
 }
 function bumStats(){
-  var wasToday=stats.lastSip&&isToday(new Date(stats.lastSip));
-  stats.today=wasToday?(stats.today+1):1;
-  stats.week=(stats.week||0)+1;stats.month=(stats.month||0)+1;stats.allTime=(stats.allTime||0)+1;
+  checkDateRollover();
+  stats.today=(stats.today||0)+1;
+  stats.week=(stats.week||0)+1;
+  stats.month=(stats.month||0)+1;
+  stats.allTime=(stats.allTime||0)+1;
   if(!stats.firstCan)stats.firstCan=new Date().toISOString().slice(0,10);
   stats.lastSip=new Date().toISOString();
+  stats.lastDate=new Date().toISOString().slice(0,10);
   saveStats();
+  console.log('[COUNTER] today =', stats.today);
 }
 
 // ── CRACK FLASH ────────────────────────────────────────────
@@ -384,9 +375,7 @@ var BIG=[20,24,28,32,36,40];
 function spawnParticles(){
   var rect=el.canImg.getBoundingClientRect();
   var cx=rect.left+rect.width/2,cy=rect.top+rect.height*0.12;
-  // small particles
   for(var i=0;i<160;i++) spawnPx(cx,cy,SIZES[ri(SIZES.length)],false);
-  // big chunks
   for(var j=0;j<30;j++) spawnPx(cx,cy,BIG[ri(BIG.length)],true);
 }
 function spawnPx(cx,cy,sz,big){
@@ -400,8 +389,13 @@ function spawnPx(cx,cy,sz,big){
   var finalVy=vy*t+0.5*grav*t*t;
   var r0=ri(720)-360,r1=ri(720)-360;
   var col=Math.random()<0.7?'#E4002B':Math.random()<0.67?'#B00020':'#F5EFE0';
-  p.style.cssText='width:'+sz+'px;height:'+sz+'px;background:'+col+';left:'+cx+'px;top:'+cy+'px;'
-    +'--vx:'+(vx*(dur/1000))+'px;--vy:'+finalVy+'px;--r0:'+r0+'deg;--r1:'+r1+'deg;--dur:'+(dur/1000)+'s';
+  p.style.cssText='width:'+sz+'px;height:'+sz+'px;background:'+col;
+  p.style.left=cx+'px'; p.style.top=cy+'px';
+  p.style.setProperty('--vx', (vx*(dur/1000))+'px');
+  p.style.setProperty('--vy', finalVy+'px');
+  p.style.setProperty('--r0', r0+'deg');
+  p.style.setProperty('--r1', r1+'deg');
+  p.style.setProperty('--dur', (dur/1000)+'s');
   el.particleContainer.appendChild(p);
   setTimeout(function(){if(p.parentNode)p.parentNode.removeChild(p);},dur+100);
 }
@@ -462,7 +456,6 @@ function showMilestone(name){
 
 // ── UNDO ──────────────────────────────────────────────────
 function showUndo(){
-  if(undoTmr)clearInterval(undoTmr);
   undoSec=60;el.undoPanel.style.display='block';
   el.undoTimer.textContent='expires in 60s';
   undoTmr=setInterval(function(){
