@@ -20,8 +20,8 @@ async function initAudio() {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     console.log('[AUDIO] State - audioCtx created?', audioCtx !== null);
     
-    const res = await fetch('./sounds/open.mp3');
-    console.log('[AUDIO] fetch ./sounds/open.mp3 returned:', res.status);
+    const res = await fetch('./sounds/OPEN.mp3');
+    console.log('[AUDIO] fetch ./sounds/OPEN.mp3 returned:', res.status);
     
     if (!res.ok) {
       console.warn('[AUDIO] fetch failed with status:', res.status);
