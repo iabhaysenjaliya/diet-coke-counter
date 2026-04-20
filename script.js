@@ -11,41 +11,36 @@ var ADJ=['JITTERY','UNHINGED','FERAL','DEVOUT','SLEEPLESS','RABID','DEVASTATED',
 var NOUN=['GOBLIN','INTERN','CRYPTID','MENACE','ORACLE','HOSTAGE','SCHOLAR','ARCHITECT','WITNESS','DEFENDANT','CORRESPONDENT','MIDDLE-MANAGER','SIDEKICK','CUSTODIAN','BYSTANDER','PROTAGONIST','ACCOMPLICE','SURVIVOR','CASUALTY','ENTHUSIAST','GRADUATE','RENEGADE','UNDERSTUDY','SAINT','SINNER'];
 var stats={today:0,week:0,month:0,allTime:0,firstCan:null,lastSip:null,lastDate:null};
 
-// ── AUDIO — Web Audio API, MP3→WAV fallback ──────────────
-var audioCtx=null,audioBuffer=null,audioReady=false;
+// ── AUDIO — Web Audio API ──────────────
+let audioCtx = null, audioBuffer = null, audioReady = false;
 
-function tryLoadAudio(path){
-  return fetch(path).then(function(r){
-    console.log('[AUDIO] attempting:',path,'status:',r.status);
-    if(!r.ok) throw new Error('HTTP '+r.status);
-    return r.arrayBuffer();
-  }).then(function(ab){
-    return audioCtx.decodeAudioData(ab);
-  }).then(function(buf){
-    console.log('[AUDIO] ✓ decoded:',path,'duration:',buf.duration,'s');
-    return buf;
-  }).catch(function(e){
-    console.warn('[AUDIO] failed:',path,e.message);
-    return null;
-  });
-}
-
-function initAudio(){
-  try{
-    audioCtx=new(window.AudioContext||window.webkitAudioContext)();
-    console.log('[AUDIO] context created, state:',audioCtx.state);
-    tryLoadAudio('./sounds/OPEN.mp3').then(function(buf){
-      if(buf){audioBuffer=buf;audioReady=true;console.log('[AUDIO] ✓✓✓ READY TO PLAY');return;}
-      return tryLoadAudio('./sounds/OPEN.wav').then(function(buf2){
-        if(buf2){audioBuffer=buf2;audioReady=true;console.log('[AUDIO] ✓✓✓ READY (wav fallback)');}
-        else console.error('[AUDIO] all formats failed');
-      });
-    });
-  }catch(e){console.error('[AUDIO] init failed:',e);}
+async function initAudio() {
+  console.log('[AUDIO] initAudio() called on first user gesture');
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    console.log('[AUDIO] State - audioCtx created?', audioCtx !== null);
+    
+    const res = await fetch('./sounds/open.mp3');
+    console.log('[AUDIO] fetch ./sounds/open.mp3 returned:', res.status);
+    
+    if (!res.ok) {
+      console.warn('[AUDIO] fetch failed with status:', res.status);
+      return;
+    }
+    
+    const arrBuf = await res.arrayBuffer();
+    audioBuffer = await audioCtx.decodeAudioData(arrBuf);
+    console.log('[AUDIO] State - audioBuffer loaded?', audioBuffer !== null);
+    
+    audioReady = true;
+    console.log('[AUDIO] State - audioReady set to:', audioReady);
+  } catch (e) {
+    console.error('[AUDIO] init failed:', e);
+  }
 }
 
 function unlockAudio(){
-  if(audioCtx&&audioCtx.state==='suspended'){
+  if(audioCtx && audioCtx.state === 'suspended'){
     audioCtx.resume().then(function(){console.log('[AUDIO] context resumed');});
   }
 }
@@ -53,18 +48,27 @@ function unlockAudio(){
   document.addEventListener(ev,unlockAudio);
 });
 
-function playCanSfx(){
-  if(!audioReady||!audioCtx){console.warn('[AUDIO] not ready, skipping');return;}
-  if(muted) return;
-  try{
-    var src=audioCtx.createBufferSource();
-    src.buffer=audioBuffer;
-    var gain=audioCtx.createGain();
-    gain.gain.value=0.8;
-    src.connect(gain);gain.connect(audioCtx.destination);
+function playCanSfx() {
+  console.log('[AUDIO] playCanSfx() called on click');
+  console.log(`[AUDIO] Debug: audioCtx null? ${audioCtx === null} | audioReady false? ${audioReady === false} | audioBuffer null? ${audioBuffer === null}`);
+  
+  if (!audioReady) {
+    console.warn('[AUDIO] not ready, skipping');
+    return;
+  }
+  if (typeof muted !== 'undefined' && muted) return;
+  
+  try {
+    const src = audioCtx.createBufferSource();
+    src.buffer = audioBuffer;
+    const gain = audioCtx.createGain();
+    gain.gain.value = 0.8;
+    src.connect(gain).connect(audioCtx.destination);
     src.start(0);
     console.log('[AUDIO] ▶ playing');
-  }catch(e){console.error('[AUDIO] play failed:',e);}
+  } catch(e) {
+    console.error('[AUDIO] play failed:', e);
+  }
 }
 
 // ── DOM REFS ───────────────────────────────────────────────
@@ -269,6 +273,18 @@ function doClick(){
   if(animating)return;
   animating=true;el.crackBtn.disabled=true;
 
+  // Safety timeout to prevent stuck state on rapid clicks
+  var clickStart = Date.now();
+  var safetyTimer = setTimeout(function(){
+    if(animating && Date.now() - clickStart >= 2400) {
+      console.log('[SAFETY] animation stuck, recovering state');
+      animating=false;
+      el.crackBtn.disabled=false;
+      el.canImg.src='images/can-1.png';
+      el.canWrapper.classList.remove('no-float','shake','squish');
+    }
+  }, 2500);
+
   var now=Date.now();
   comboClicks=comboClicks.filter(function(time){return now-time<8000;});
   comboClicks.push(now);
@@ -337,6 +353,7 @@ function doClick(){
         el.canImg.src='images/can-1.png';
         el.canWrapper.classList.remove('no-float','shake');
         animating=false;el.crackBtn.disabled=false;
+        clearTimeout(safetyTimer);
       },350);
     });
   },120);
@@ -465,16 +482,36 @@ function showUndo(){
   el.undoBtn.onclick=function(){clearInterval(undoTmr);doUndo();};
 }
 function hideUndo(){if(undoTmr)clearInterval(undoTmr);el.undoPanel.style.display='none';lastId=null;}
+
+function delCan(id, cb){
+  console.log('[UNDO] attempting to delete can with id:', id);
+  if(!db||!id){
+    console.log('[UNDO] no db or id, bypassing supabase delete');
+    if(cb)cb();
+    return;
+  }
+  db.from(TABLE).delete().eq('id',id).then(function(r){
+    console.log('[UNDO] supabase delete response:', r);
+    if(cb)cb();
+  }).catch(function(e){
+    console.error('[UNDO] delete error:', e);
+    if(cb)cb();
+  });
+}
+
 function doUndo(){
+  console.log('[UNDO] undo clicked, processing...');
   delCan(lastId,function(){
     stats.today=Math.max(0,(stats.today||1)-1);
     stats.week=Math.max(0,(stats.week||1)-1);
     stats.month=Math.max(0,(stats.month||1)-1);
     stats.allTime=Math.max(0,(stats.allTime||1)-1);
+    if(stats.today === 0) stats.lastSip = null;
     saveStats();renderStats();
     flipTo(el.globalCounter,null,6);setTimeout(pollCounters,500);
     showToast('↶ UNDONE @ '+new Date().toTimeString().slice(0,8),'undo');
     hideUndo();
+    console.log('[UNDO] successful, stats reverted.');
   });
 }
 
